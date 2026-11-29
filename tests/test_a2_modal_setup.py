@@ -10,14 +10,16 @@ from experiments.a2.modal_launcher import config, prepare_prefixes, prefix_path
 
 
 class ModalSetupTests(unittest.TestCase):
-    def test_p1_configs_use_course_mounts_and_current_recipe(self):
+    def test_p1_configs_use_cluster_paths_and_current_recipe(self):
         from experiments.a2.p1_learning_rate import runs
+        from experiments.a2.cluster_launcher import config as cluster_config
+        expected = cluster_config(tokens=4_915_200_000)
         RUNS = runs((.0015, .003))
         self.assertEqual(len(RUNS), 3)
         self.assertEqual({c.learning_rate for c in RUNS}, {.0015, .003, .006})
         for c in RUNS:
-            self.assertEqual(c.train_dataset.path, '/root/data/datasets/a2-global-prefixes/n4800000-seed42/train')
-            self.assertEqual(c.val_dataset.path, '/root/shared_data/datasets/dclm_9p6m_ctx1024/val')
+            self.assertEqual(c.train_dataset.path, expected.train_dataset.path)
+            self.assertEqual(c.val_dataset.path, expected.val_dataset.path)
             self.assertEqual(c.num_train_sequences, 4800000)
             self.assertEqual(c.lr_schedule, 'linear')
             self.assertEqual(len(c.metric_loggers), 4)
@@ -77,7 +79,7 @@ class ModalSetupTests(unittest.TestCase):
 
     def test_target_launch_is_explicit_and_deduplicates_predictions(self):
         from experiments.a2 import p1_learning_rate as p1
-        with patch('experiments.a2.modal_launcher.launch_training_jobs') as launch:
+        with patch('experiments.a2.cluster_launcher.launch_training_jobs') as launch:
             p1.main(['--predicted-lrs', '.002', '.004'])
             launch.assert_not_called()
             p1.main(['--predicted-lrs', '.0015', '.003', '--execute'])
