@@ -1,6 +1,14 @@
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+
+# Editor swap, undo, and backup files (may contain local credentials).
+*.swp
+*.swo
+*.un~
+*~
 
 cache/
 ckpts/
@@ -11,14 +19,16 @@ slurmjobs/
 
 .env
 .env.*
+# Local W&B credentials sourced by Slurm jobs.
+/.env.wandb
 .wandb.secret.env
 .venv/
 .venv-cluster/
+/.venv-cluster
 wandb/
 
 # Downloaded assignment handout (local only).
 /a2_hyperparameter_scaling.pdf
-
 
 # Local experiment artifacts
 /tmp/
