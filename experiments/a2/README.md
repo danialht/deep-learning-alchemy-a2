@@ -56,15 +56,22 @@ P1(c)'s 4.9152B target sweep and both predicted-LR runs are **not provided**.
 After fitting your two laws, pass your predicted LRs to the target launcher:
 
 ```sh
-uv run python -m experiments.a2.p1_learning_rate --predicted-lrs LR_ALL_SIX LR_LARGER_THREE
-# After checking the preview, repeat with --execute to launch.
+python -m experiments.a2.p1_learning_rate --predicted-lrs 0.003727 0.002227
+# Stage Slurm files without submitting: add --dry-run.
+# Submit the five configurations: add --execute.
 ```
 
-Replace the two LR arguments with numbers from your own fits. The launcher
-combines them with the three target-grid LRs and deduplicates exact matches.
+The two `--predicted-lrs` values are ordered as the all-six-budget prediction
+and the larger-three-budget prediction. The Slurm launcher combines them with
+`0.0015`, `0.003`, and `0.006`, and deduplicates exact matches. It defaults to
+H100/H200/B200/L40S eligibility with all five tasks allowed to run concurrently.
+Use a shared cluster Python environment; B200 eligibility requires PyTorch
+>=2.7 with CUDA >=12.8. Configure the local dataset paths and W&B settings
+before submission. `--gpu`, `--max-parallel-runs`, `--partition`, `--account`,
+`--qos`, and `--time-limit` are forwarded to the Slurm helper.
 Use the config factory below to construct P2(c)'s target experiments.
 
-The launcher uses your configured Modal environment, course data mount,
+The separate Modal launcher uses your configured Modal environment, course data mount,
 private output volume, and W&B settings. It first prepares
 each requested training prefix on a CPU worker, then launches independent
 training runs concurrently through the shared launcher. Existing compatible
@@ -239,7 +246,7 @@ ratios are omitted. The JSON logs are also available in the run's Files tab.
 
 The architecture and five-update experiment driver are in
 [`stress.py`](stress.py). Complete **only the two policy functions** in
-[`p31_student.py`](p31_student.py) to start an experiment:
+[`p41_student.py`](p41_student.py) to start an experiment:
 
 1. `initialize(model)`: initialize every parameter and set any forward multipliers
    from your derivation. Parameters initially contain NaNs so omitted weights
@@ -278,7 +285,7 @@ If you already have a CUDA worker with the course data mounted at
 `/root/shared_data`, the equivalent direct command is:
 
 ```sh
-uv run python -m experiments.a2.p31_student \
+uv run python -m experiments.a2.p41_student \
   --train-path /root/shared_data/datasets/dclm_9p6m_ctx1024/train \
   --val-path /root/shared_data/datasets/dclm_9p6m_ctx1024/val \
   --width 640 --depth 2 --head-dim 64 --precision fp32 --lr .001 \
@@ -369,3 +376,220 @@ Matched ablations are optional, with no extra required GPU runs.
 See [runtime details](RUNTIME.md) for checkpoints, batching, and diagnostics.
 With positive warmup, the first update uses zero LR, and the scheduler reaches
 zero again after the last update. W&B records the LR applied to each update.
+
+### P1(d) Hyperball target sweep on Slurm
+
+`python -m experiments.a2.p1_hyperball` previews six runs at 1.2288B tokens:
+LRs 0.006, 0.008358, 0.01, 0.0105, 0.015, and 0.03. The two non-grid
+values are validation-based extrapolations from the eight-point and four-point
+quadratic fits. Hyperball uses zero weight decay; diagnostic probes are disabled,
+while ordinary loss logging remains enabled.
+
+From the prepared cluster environment:
+
+```bash
+source .env.cluster
+.venv-cluster/bin/python -m experiments.a2.p1_hyperball --execute --gpu H100,H200,B200,L40S
+```
+
+Omit `--execute` to preview or use `--dry-run` to stage without submitting.
+The launcher saves the job IDs and manifest location in `submitted_jobs.json`
+inside the staging directory. Generated Slurm scripts source the optional,
+gitignored `.env.wandb` on the compute node before launching Python. Set
+`WANDB_API_KEY`, `WANDB_MODE=online`, `WANDB_ENTITY`, and `WANDB_PROJECT` there
+to enable live logging, overriding the offline mode inherited from `.env.cluster`.
+Keep this file readable only by its owner (`chmod 600 .env.wandb`). Online jobs
+fail early if the file's API-key placeholder is empty. Already-submitted jobs
+retain their previously staged scripts; this change applies to new submissions.
+
+### P2(a) Gaussian-process heatmaps
+
+```bash
+.venv-cluster/bin/python -m experiments.a2.plot_p2a_gp
+# Reproduce using the cached W&B histories:
+.venv-cluster/bin/python -m experiments.a2.plot_p2a_gp --offline
+```
+
+Produces `plots/p2/p2a_gp_loss_heatmaps.png` and `.pdf` using final logged validation
+loss for the 36 supplied P2(a) runs, nine at each token budget. Each budget has
+an independent Matérn-5/2 GP in natural-log LR and WD coordinates, with separate
+learned length scales, normalized targets, and numerical jitter only. Kernel
+parameters maximize marginal likelihood using ten additional optimizer restarts.
+Length-scale bounds are 0.05–20 in natural-log units; normalized signal-variance
+bounds are 0.001–1000. Predictions and minimum searches stay inside the measured
+rectangle. Each budget has its own final-validation-loss color scale.
+
+`data/p2a_gp/` contains the measurements with source/history paths, fitted
+parameters and optimizer warnings (`gp_fits.json`), predictions from refitting
+on eight runs and holding out the ninth (`leave_one_out.csv`), and NumPy `.npz`
+grids of posterior mean and latent standard deviation. Full histories are cached
+there or reused from P1(a/b). Latent uncertainty is conditional on the fitted
+kernel; it does not include kernel-parameter uncertainty or measured seed noise.
+The 153.6M and 614.4M fits learn length scales shorter than grid spacing (the
+latter reaches its lower bound), so their narrow features and fitted minima
+are weakly constrained by these nine observations.
+
+`python -m experiments.a2.plot_p2a_contours` uses these cached measurements and
+GP grids to produce separate 2×2 figures, `plots/p2/p2a_gp_contours.png` and
+`plots/p2/p2a_quadratic_contours.png`, with matching PDF exports. The quadratic
+is a six-coefficient least-squares fit in natural-log LR and WD, including the
+interaction term. Each budget has its own loss color scale; contour levels and
+color limits match for that budget across the two figures. Captions
+report coefficients, in-domain minima, and leave-one-out RMSE; full coefficients,
+Hessian eigenvalues, source run IDs, and held-out predictions are saved in
+`data/p2a_gp/quadratic_fits.json`. Quadratic minima are found by checking interior
+stationary points, edge minima, and corners of the observed rectangle.
+
+### Figure output directories
+
+Assignment figures are grouped by problem under `experiments/a2/plots/`:
+`p1/` contains Problem 1 figures, `p2/` contains Problem 2 figures, and future
+problems should use `p3/`, etc. PNG previews and PDF exports live together.
+Plotting scripts use `experiments.a2.plot_paths.plot_path(problem, filename)`
+to create and resolve these directories independently of the working directory.
+Cached measurements and fitted parameters remain in `experiments/a2/data/`.
+
+For P2(b), run `python -m experiments.a2.plot_p2b` to create
+`plots/p2/p2b_quadratic_product_contours.png` and `.pdf`. This separate 2×2
+figure uses peak LR and WD on log–log axes and overlays the line
+`eta * lambda = eta_opt * lambda_opt` through each budget's quadratic optimum.
+Each panel reports its own optimal product; the line is clipped to the observed
+LR–WD rectangle. It reuses the P2(a) measurements and quadratic fitting code.
+The P2(b) figure also overlays the least- and greatest-curvature Hessian
+eigendirections through each optimum, computed in `(ln LR, ln WD)` coordinates.
+Captions report their eigenvalues; eigenvectors are saved as columns in
+`quadratic_fits.json`. For a unit eigenvector with eigenvalue kappa, a log-space
+step t from a stationary optimum changes the fitted loss by `kappa*t^2/2`.
+
+Optimal-setting figures have separate entry points: `python -m
+experiments.a2.plot_p2a_run_settings` writes the two-panel LR/WD figure
+`plots/p2/p2a_run_settings_vs_tokens.png`, while `python -m
+experiments.a2.plot_p2b_run_settings` writes the three-panel LR/WD/product figure
+`plots/p2/p2b_run_settings_vs_tokens.png`. Both also export PDF.
+
+### P2(c) product-rule target jobs
+
+`python -m experiments.a2.plot_p2c` saves the four-budget product-law fit and
+2.4576B prediction in `data/p2c/product_prediction.json`, and exports the
+extrapolation figure. `python -m experiments.a2.p2_joint_scaling` previews the
+four approved target configs from `data/p2c/proposed_jobs.json`.
+To submit with the prepared environment:
+
+```bash
+source .env.cluster
+source .env.wandb
+.venv-cluster/bin/python -m experiments.a2.p2_joint_scaling --execute
+```
+
+The launcher defaults to `mit_preemptable`, H100/H200/B200/L40S eligibility,
+and four concurrent single-GPU jobs. It saves submission IDs and log/manifest
+paths in `data/p2c/submitted_jobs.json`. The supplied P1(b) run `x8vfmzpi`
+provides the LR=.003, WD=.1 baseline; no duplicate is submitted.
+
+The P2(c) figure now includes target settings A–E and a final-validation-loss bar
+chart, using four completed Slurm runs plus supplied baseline `x8vfmzpi`.
+`export_p2c_run_losses.py` documents the isolated legacy W&B reader command for
+exporting full local binary histories to JSONL; it verifies all 37,500 optimizer
+updates and the final validation step. `data/p2c/target_run_losses.json` records
+losses and provenance. Regenerate the figure with `python -m experiments.a2.plot_p2c`.
+The original product prediction is retained and checked against the source-only fit.
+
+## P3.1: CPU noisy quadratic simulator
+
+[`nqm.py`](nqm.py) implements the 2D and scalar models, SGD (including momentum),
+and PyTorch Adam. The assignment's RMSProp is Adam with `beta1=0`, not
+`torch.optim.RMSprop`. Learning rates are constant; no decay or warmup is used.
+
+```python
+from experiments.a2.nqm import simulate
+
+result = simulate(batch_size=16, learning_rate=0.01, optimizer='adam')
+print(result.mean_final_loss, result.final_loss_standard_error)
+```
+
+Each call defaults to 512 independent trajectories and fresh random draws.
+Pass `seed=42` to reproduce a particular simulation; the returned `seed` records
+the seed actually used, including for unseeded calls. Samples within a call are
+independent; explicitly reusing a seed across calls reuses the random draws.
+The simulator uses CPU float64 and leaves the global PyTorch RNG untouched.
+
+Defaults are N=8192, H=diag(1,10), initial variances (1,0.1), and noise covariance
+I/B. Use `model='scalar'` for H=1 and initial variance 2, `sigma` for noise standard
+deviation before division by sqrt(B), and `momentum` for SGD's coefficient.
+Adam defaults to betas (0.9,0.95) and epsilon 1e-8. `samples` and `total_examples`
+are configurable; assignment experiments should use at least 512 samples.
+Batch size must divide N exactly. Divergent nonfinite trajectories raise an error.
+
+The result retains every trajectory's initial/final weights and final loss,
+and the ensemble mean loss at every update (including update zero).
+`record_history=True` additionally retains each trajectory's weights and losses
+at every update. This can use substantial memory for small batch sizes.
+The standard error describes Monte Carlo uncertainty in the estimated mean,
+not variation across individual trajectories. No sweeps or plots are run.
+
+Validation: `OMP_NUM_THREADS=1 .venv-cluster/bin/python -m unittest tests.test_a2_nqm -v`.
+
+The requested P3.1(a) source SGD sweep is in `p31_sgd_sweep.py`: batches
+1,2,4,8,16,32,64 crossed with LRs 1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,1e-1.
+Each of 49 settings uses 512 independent trajectories, a distinct recorded seed,
+and N=8192. Submit with `.venv-cluster/bin/python -m experiments.a2.p31_sgd_sweep --execute`
+(or `--dry-run` to stage only). Tasks request one CPU, 4 GiB and ten minutes in
+`mit_normal`, with no GPUs. Results are stored in a unique directory under
+`data/p3a/`: JSON summaries and NPZ arrays containing each trajectory's final
+loss and initial/final weights, plus the ensemble mean learning curve. The
+manifest records all settings and a simulator source hash. No fitting is done.
+
+Extend the SGD sweep with `--execute --batches 128 256 512` (21 CPU tasks).
+`plot_p31a.py` combines the source and extension results, retaining the original
+power-law fit on B=1 through 64 only. New B=128,256,512 observations are held out
+from that fit. Reproduce the figure with
+`.venv-cluster/bin/python -m experiments.a2.plot_p31a`; outputs are under `plots/p3/`.
+Use `--extra-data-dir` to supply other completed sweep directories, or pass the
+flag without paths for a source-only figure. Error bars show Monte Carlo standard
+errors of mean final loss, not uncertainty in the selected learning rates.
+
+For P3.1(b), the same CPU launcher accepts `--optimizer adam` or
+`--optimizer rmsprop`. The full grid uses
+`--batches 1 2 4 8 16 32 64 128 256 512` (70 settings per optimizer).
+`plot_p31b.py` creates a two-row, three-column figure: Adam above RMSProp,
+with LR sweeps, best measured losses, and best tested LRs. Source fits use
+only B<=64, with larger batches held out. Each source prediction is saved
+before that script reads held-out results. The predicted LR itself is not
+necessarily on the tested LR grid; no loss at that exact LR is claimed.
+
+The LR grid extension adds 0.3 and 1.0 at all ten batch sizes for all three
+optimizers (60 additional tasks), using `--learning-rates .3 1.0`. Submission
+records are in `data/p3_lr_extension_jobs.json`. The launcher can use
+`--partition mit_normal,mit_preemptable`; it excludes GPU-equipped nodes when
+using this expanded pool. Every task remains CPU-only.
+
+Nonfinite simulation outcomes are recorded as JSON with `status=nonfinite`,
+the failing update in `reason`, and null final statistics; they are not silently
+dropped or retried as scheduler failures. Finite trajectories retain NPZ data.
+For SGD, eta>=0.2 is outside the quadratic's strict stability interval. The plot
+marks the new rates as unstable rather than stretching the loss axis to their
+explosive magnitudes. Exact outcomes remain in the raw files and summary CSV.
+Adaptive-optimizer figures include all nine rates. Their source fits still use
+only B<=64; updated fit records use `source_power_law_extended_grid.json`.
+
+## P3.1(c): noise-scale sweeps (2D only)
+
+`p31_noise_sweep.py` runs Adam and assignment-defined RMSProp at sigma=1,10,100,300,
+with batches 1 through 512 (powers of two) and 13 LRs:
+1e-6,3e-6,1e-5,3e-5,1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,0.1,0.3,1.
+It reuses the 180 existing sigma=1 settings and adds 860 new settings, all with
+512 independent trajectories. The scalar model is intentionally deferred.
+
+Run `python -m experiments.a2.p31_noise_sweep submit-grid` to submit a new grid;
+`--resume` skips already recorded submissions following a submission-limit rejection.
+Multiple settings may share one CPU array task to respect Slurm submission limits;
+each setting retains its own seed, JSON summary and NPZ raw results.
+After the source settings finish, `submit-predictions` saves source-only fits
+(B<=64) and submits eight independent batch-256 tests at the exact predicted LRs.
+Predictions are saved before held-out results are read by the analysis.
+All job manifests and source fits are under `data/p3c/`.
+
+`python -m experiments.a2.plot_p31c` renders one two-row figure per sigma, with
+Adam above RMSProp, and a summary comparing noise-dependent exponents and
+prediction loss gaps. Measured losses use ±1 Monte Carlo standard error;
+no uncertainty is invented for the discrete grid-selected optimal LRs.
