@@ -14,7 +14,7 @@ The assignment covers:
 4. Width and depth: five-step Transformer tests and longer training.
 
 For Problem 4.1, complete the two policy functions in
-`experiments/a2/p31_student.py` using your derivations.
+`experiments/a2/p41_student.py` using your derivations.
 
 ## Build the handout
 

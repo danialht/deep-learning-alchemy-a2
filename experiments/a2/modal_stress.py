@@ -11,7 +11,7 @@ from modal_utils import (app, build_image, user_volume, VOLUME_MOUNTS,
 @app.function(image=build_image(), volumes=VOLUME_MOUNTS, gpu='H100',
               retries=0, max_containers=1, timeout=3600)
 def _run(arguments):
-    from experiments.a2.p31_student import main
+    from experiments.a2.p41_student import main
     try:
         main(arguments)
     finally:

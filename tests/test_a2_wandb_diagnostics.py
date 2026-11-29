@@ -33,18 +33,18 @@ class WandbDiagnosticsTests(unittest.TestCase):
 
     def test_five_step_entrypoint_logs_by_default_with_explicit_offline_option(self):
         import sys
-        from experiments.a2 import p31_student
+        from experiments.a2 import p41_student
         wb = MagicMock()
         wb.init.return_value.__enter__.return_value.url = 'https://wandb.test/run'
         result = dict(config={}, parameter_groups=[], data_sha256={}, alignment=[],
                       history=[dict(step=0, val_loss=3., readout_alignment={'current': {'omega': .5}})])
         args = ['--train-path', 'train', '--val-path', 'val', '--output', 'result.json', '--lr', '.001']
         with patch.dict(sys.modules, {'wandb': wb}), \
-             patch.object(p31_student, 'load_tokens'), patch.object(p31_student, 'run', return_value=result):
-            p31_student.main(args)
+             patch.object(p41_student, 'load_tokens'), patch.object(p41_student, 'run', return_value=result):
+            p41_student.main(args)
             wb.init.assert_called_once()
             self.assertTrue(any('logging/readout_alignment/current_omega' in call.args[0] for call in wb.log.call_args_list))
             wb.reset_mock()
-            p31_student.main(args + ['--no-wandb'])
+            p41_student.main(args + ['--no-wandb'])
             wb.init.assert_not_called()
             wb.log.assert_not_called()
