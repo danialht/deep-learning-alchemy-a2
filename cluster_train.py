@@ -12,7 +12,7 @@ import sys
 import tempfile
 from dataclasses import asdict, replace
 
-SUPPORTED_GPUS = ('H100', 'H200', 'B200')
+SUPPORTED_GPUS = ('H100', 'H200', 'B200', 'L40S')
 DEFAULT_PARTITION = 'mit_normal_gpu'
 
 
@@ -22,7 +22,7 @@ def gpu_types(gpu):
     values = gpu.split(',') if isinstance(gpu, str) else list(gpu)
     values = tuple(dict.fromkeys(str(v).strip().upper() for v in values))
     if not values or any(v not in SUPPORTED_GPUS for v in values):
-        raise ValueError('gpu must be any, H100, H200, B200, or a sequence of these')
+        raise ValueError('gpu must be any, H100, H200, B200, L40S, or a sequence of these')
     return values
 
 
@@ -152,8 +152,9 @@ def launch_training_jobs(configs, *, gpu=SUPPORTED_GPUS, max_parallel_runs=None,
     manifest = stage / 'configs.json'
     manifest.write_text(json.dumps(dict(version=1, gpu=allowed, jobs=pending), indent=2) + '\n')
     limit = min(max_parallel_runs or len(pending), len(pending))
-    # The local submit plugin rewrites generic --gres/--gpus requests to L40S.
-    # --gpus-per-task is a distinct Slurm resource request and retains the OR pool.
+    # The site submit hook rewrites all untyped GPU requests to L40S.
+    # Submit a pool held, restore its untyped request through the supported
+    # job-update interface, then release it. Exclusions still restrict the pool.
     gpu_request = (f'--gres=gpu:{allowed[0].lower()}:{gpus}' if len(allowed) == 1
                    else f'--gpus-per-task={gpus}')
     options = ['--parsable', '--nodes=1', '--ntasks=1', f'--partition={partition}',
@@ -161,6 +162,8 @@ def launch_training_jobs(configs, *, gpu=SUPPORTED_GPUS, max_parallel_runs=None,
                f'--time={time_limit}', f'--array=0-{len(pending)-1}%{limit}',
                f'--output={log_dir}/%A_%a.out', '--job-name=dl-alchemy',
                '--signal=B:TERM@120', f'--chdir={REPO_ROOT}']
+    if len(allowed) > 1:
+        options.append('--hold')
     for key, value in (('account', account), ('qos', qos), ('dependency', dependency),
                        ('exclude', ','.join(excluded))):
         if value:
@@ -172,6 +175,12 @@ def launch_training_jobs(configs, *, gpu=SUPPORTED_GPUS, max_parallel_runs=None,
         'export PYTHONUNBUFFERED=1\n'
         f'export DL_ALCHEMY_DATA_DIR={shlex.quote(str(Path(DATA_DIR).expanduser().resolve()))}\n'
         f'cd {shlex.quote(str(REPO_ROOT))}\n'
+        'if [[ -f .env.wandb ]]; then\n'
+        '  source .env.wandb\n'
+        '  if [[ "${WANDB_MODE:-}" == online ]]; then\n'
+        '    : "${WANDB_API_KEY:?Set WANDB_API_KEY in .env.wandb before running online jobs}"\n'
+        '  fi\n'
+        'fi\n'
         f'{shlex.quote(python)} -m cluster_train --manifest {shlex.quote(str(manifest))} &\n'
         'child_pid=$!\n'
         'forward_signal() {\n'
@@ -191,6 +200,15 @@ def launch_training_jobs(configs, *, gpu=SUPPORTED_GPUS, max_parallel_runs=None,
             raise RuntimeError(f'Unexpected sbatch response (check squeue before retrying): {result.stdout!r}')
         if result.stderr:
             print(result.stderr.strip(), file=sys.stderr)
+        if len(allowed) > 1:
+            # Held arrays have not been split into independent scheduled tasks.
+            # If updating fails, leave the array held rather than run on the wrong pool.
+            (stage / 'held_array_id.txt').write_text(array_id + '\n')
+            subprocess.run(['scontrol', 'update', f'JobId={array_id}',
+                            f'TresPerTask=gres/gpu:{gpus}'], check=True,
+                           capture_output=True, text=True)
+            subprocess.run(['scontrol', 'release', array_id], check=True,
+                           capture_output=True, text=True)
     for task, row in enumerate(pending):
         job = jobs[row['job_index']]
         job.update(slurm_array_id=array_id, array_task_id=task,

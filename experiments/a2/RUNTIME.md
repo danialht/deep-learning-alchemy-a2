@@ -64,3 +64,15 @@ constructor; the loader reconstructs the same builder and arguments for final
 models and training checkpoints. If calling `save_model` directly, supply
 `model_builder` and `model_builder_kwargs` in its metadata. The trainer saves
 these automatically. The P4.1 scaffold exposes its own `output_multiplier`.
+
+## Online W&B compatibility
+
+Use the pinned W&B 0.31.2 client for online runs. Version 0.17.3 crashes in
+`server_settings_introspection` when the server returns a null
+`ServerSettingsType`, before training begins. The trainer generates new run IDs
+with Python UUIDs rather than the removed `wandb.util.generate_id` helper;
+existing checkpoint run IDs are preserved for resume.
+
+The API key must have access to the configured entity. The local credentials
+file selects the account's valid default entity and the `dla-2` project.
+Validate online run creation and resume, not just authentication, before a sweep.

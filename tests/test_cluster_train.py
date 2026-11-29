@@ -35,13 +35,15 @@ class ClusterTests(unittest.TestCase):
     def scheduler(self, command, **kwargs):
         if command[0] == 'sinfo':
             return SimpleNamespace(stdout=INVENTORY)
+        if command[0] == 'scontrol':
+            return SimpleNamespace(stdout='', stderr='')
         self.assertEqual(command[0], 'sbatch')
         self.assertNotIn('shell', kwargs)
         return SimpleNamespace(stdout='12345;eofe7\n', stderr='')
 
     def test_gpu_filter_excludes_wrong_mixed_and_cpu_nodes(self):
         self.assertEqual(launcher.node_selection(INVENTORY, launcher.SUPPORTED_GPUS, 1),
-                         (['node1', 'node2', 'node3-c1'], ['node4', 'node5', 'node6']))
+                         (['node1', 'node2', 'node3-c1', 'node4', 'node6'], ['node5']))
         eligible, excluded = launcher.node_selection(INVENTORY, ('H200',), 1)
         self.assertEqual(eligible, ['node2'])
         self.assertIn('node1', excluded)
@@ -51,13 +53,13 @@ class ClusterTests(unittest.TestCase):
             launcher.gpu_types('A100')
 
     def test_pool_selection_and_default_array(self):
-        for value in ('any', None, ('H100', 'H200', 'B200'), 'h100,h200,b200'):
+        for value in ('any', None, ('H100', 'H200', 'B200', 'L40S'), 'h100,h200,b200,l40s'):
             self.assertEqual(launcher.gpu_types(value), launcher.SUPPORTED_GPUS)
         with patch('cluster_train.subprocess.run', side_effect=self.scheduler):
             jobs = launcher.launch_training_jobs([self.config], dry_run=True)
         command = jobs[0]['submission_command']
         self.assertIn('--gpus-per-task=1', command)
-        self.assertIn('--exclude=node4,node5,node6', command)
+        self.assertIn('--exclude=node5', command)
         self.assertFalse(any(arg.startswith('--gres=') for arg in command))
         payload = json.loads(Path(jobs[0]['manifest_path']).read_text())
         self.assertEqual(payload['gpu'], list(launcher.SUPPORTED_GPUS))
@@ -67,9 +69,13 @@ class ClusterTests(unittest.TestCase):
         with patch('cluster_train.subprocess.run', side_effect=self.scheduler) as run:
             jobs = launcher.launch_training_jobs(configs, gpu=('h100', 'H200'),
                                                  max_parallel_runs=1)
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 4)
         command = jobs[0]['submission_command']
         self.assertIn('--array=0-1%1', command)
+        self.assertIn('--hold', command)
+        self.assertEqual(run.call_args_list[-2].args[0],
+                         ['scontrol', 'update', 'JobId=12345', 'TresPerTask=gres/gpu:1'])
+        self.assertEqual(run.call_args_list[-1].args[0], ['scontrol', 'release', '12345'])
         self.assertIn('--gpus-per-task=1', command)
         self.assertIn('--exclude=node3-c1,node4,node5,node6', command)
         self.assertEqual(jobs[0]['slurm_array_id'], jobs[1]['slurm_array_id'])

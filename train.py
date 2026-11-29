@@ -536,7 +536,8 @@ def train(config):
         import wandb
 
         if checkpointer.enabled and wandb_run_id is None:
-            wandb_run_id = wandb.util.generate_id()
+            from uuid import uuid4
+            wandb_run_id = uuid4().hex[:8]
             checkpointer.write_wandb_run_state(
                 wandb_run_id,
                 wandb_entity=config.wandb_entity,
