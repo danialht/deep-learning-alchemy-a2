@@ -4,6 +4,19 @@ from experiments.a2.nqm import simulate
 
 
 class NQMTests(unittest.TestCase):
+    def test_sgd_momentum_matches_assignment_zero_buffer(self):
+        # Closed-form powers of the assignment's (w, s) transition matrix,
+        # independent of torch.optim's momentum-buffer implementation.
+        eta = .03
+        for mu in (0., .9):
+            result = simulate(batch_size=4, total_examples=32, learning_rate=eta,
+                              momentum=mu, sigma=0., seed=8, record_history=True)
+            for j, h in enumerate((1., 10.)):
+                transition = torch.tensor([[1-eta*h, -eta*mu], [h, mu]], dtype=torch.float64)
+                factor = torch.linalg.matrix_power(transition, 8)[0, 0]
+                torch.testing.assert_close(result.final_weights[:, j], result.initial_weights[:, j]*factor)
+                torch.testing.assert_close(result.weight_history[1, :, j], result.initial_weights[:, j]*(1-eta*h))
+
     def test_noiseless_sgd_closed_form(self):
         r = simulate(batch_size=4, total_examples=32, learning_rate=.02,
                      sigma=0., seed=7, record_history=True)
@@ -15,9 +28,10 @@ class NQMTests(unittest.TestCase):
 
     def test_against_individual_torch_trajectories(self):
         # Reproduce independent draws and run each trajectory as its own optimizer.
-        for name, momentum in [('sgd', .9), ('adam', 0.), ('rmsprop', 0.)]:
+        for name, momentum, beta1 in [('sgd', .9, .9), ('rmsprop', 0., 0.)] + [
+                ('adam', 0., b) for b in (0., .9, .95, .97, .99)]:
             r = simulate(batch_size=2, total_examples=8, samples=4, learning_rate=.03,
-                         optimizer=name, momentum=momentum, seed=99)
+                         optimizer=name, momentum=momentum, beta1=beta1, seed=99)
             rng = torch.Generator().manual_seed(99)
             initial = torch.randn((4, 2), generator=rng, dtype=torch.float64)
             initial *= torch.tensor([1., .1], dtype=torch.float64).sqrt()
@@ -27,7 +41,7 @@ class NQMTests(unittest.TestCase):
                 if name == 'sgd':
                     opt = torch.optim.SGD([p], lr=.03, momentum=.9)
                 else:
-                    opt = torch.optim.Adam([p], lr=.03, betas=(0. if name == 'rmsprop' else .9, .95), eps=1e-8)
+                    opt = torch.optim.Adam([p], lr=.03, betas=(beta1, .95), eps=1e-8)
                 for noise in noises:
                     p.grad = p.detach()*torch.tensor([1., 10.], dtype=torch.float64) + noise[i]/2**.5
                     opt.step()

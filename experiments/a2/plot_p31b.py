@@ -42,7 +42,16 @@ def load_directory(directory, *, source_only=False):
 def load_rows(directory, *, source_only=False):
     rows = load_directory(directory, source_only=source_only)
     rows += load_directory(EXTENSIONS[directory.name], source_only=source_only)
+    optimizer = 'adam' if directory == SOURCES[0][1] else 'rmsprop'
+    # Sigma=1 is shared by P3(b) and P3(c). Include the four small LRs
+    # and eight local refinements, using recorded manifests rather than job IDs.
+    for group in ('p3c', 'p3c_refined'):
+        filename = 'grid_jobs.json' if group == 'p3c' else 'jobs.json'
+        jobs = json.loads((ROOT/'data'/group/filename).read_text())
+        added = Path(jobs[f'sigma1_{optimizer}']['output_dir'])
+        rows += load_directory(added, source_only=source_only)
     assert len({(r['batch'], r['lr']) for r in rows}) == len(rows)
+    assert len(rows) == 21 * (7 if source_only else 10)
     return rows
 
 
@@ -57,7 +66,7 @@ def source_fit(directory):
                intercept=float(a), slope=float(p), coefficient=float(np.exp(a)),
                r_squared=float(r2), predicted_lr_256=float(np.exp(a)*256**p),
                coordinates='natural logs of batch size and best tested learning rate')
-    path = directory/'source_power_law_extended_grid.json'
+    path = directory/'source_power_law_refined_grid.json'
     if path.exists():
         assert json.loads(path.read_text()) == fit
     else:
@@ -77,7 +86,7 @@ def main():
     panel_rows = []
     for row, ((name, directory), fit) in enumerate(zip(SOURCES, fits)):
         rows = load_rows(directory)
-        assert len(rows) == 90
+        assert len(rows) == 210
         bottom = .62-row*.44
         axes = [fig.add_axes([left,bottom,width,.23]) for left,width in ((.065,.29),(.43,.24),(.745,.24))]
         panel_rows.append(axes)
@@ -105,7 +114,7 @@ def main():
             ax.xaxis.set_minor_locator(NullLocator())
             ax.yaxis.set_minor_locator(NullLocator())
             ax.grid(which='major',alpha=.15,linewidth=.5)
-        for j,title in enumerate(('LR sweep','Best of nine tested LRs','Best learning rate')):
+        for j,title in enumerate(('LR sweep','Best of 21 tested LRs','Best learning rate')):
             axes[j].set_title(f'({chr(97+row*3+j)}) {name}: {title}',loc='left',fontweight='bold',fontsize=9)
         for limits, style in (((1,64),'-'),((64,512),'--')):
             x = np.geomspace(*limits,200)
@@ -116,7 +125,7 @@ def main():
                  f'{name}: PyTorch Adam with '+(r'$\beta_1=0.9$.' if name=='Adam' else r'$\beta_1=0$ (assignment definition).')+'\n'
                  'Loss bars: ±1 standard error; lines connect tested LRs only.\n'
                  'Loss errors exclude LR-selection uncertainty; optima are grid-limited.\n'
-                 'Nine learning rates tested, from $10^{-4}$ to $1$.',
+                 '21 LRs per batch: $10^{-6}$ to $1$, refined near each minimum.',
                  fontsize=8,va='top',linespacing=1.3)
         fig.text(.745,bottom-.075,
                  rf'$\ln\eta={fit["intercept"]:.4f}+{fit["slope"]:.4f}\ln B$'+'\n'
@@ -124,7 +133,7 @@ def main():
                  'Fit: $B\leq64$; dashed: held-out extrapolation.\n'
                  rf'Predicted $\eta(256)={fit["predicted_lr_256"]:.4g}$.',
                  fontsize=8,va='top',linespacing=1.3)
-        (directory/'plot_summary.json').write_text(json.dumps(dict(rows=rows,best_tested=best,fit=fit),indent=2)+'\n')
+        (directory/'plot_summary_refined.json').write_text(json.dumps(dict(rows=rows,best_tested=best,fit=fit),indent=2)+'\n')
     for col in range(3):
         lo = min(axes[col].get_ylim()[0] for axes in panel_rows)
         hi = max(axes[col].get_ylim()[1] for axes in panel_rows)

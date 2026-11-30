@@ -58,7 +58,10 @@ def run_task(manifest, task_id):
 
 
 def submit(*, execute=False, partition='mit_normal', batches=BATCHES, optimizer='sgd', learning_rates=LEARNING_RATES,
-           sigma=1., output_group=None, max_parallel=None, settings_per_task=1, exclude_nodes=()):
+           sigma=1., output_group=None, max_parallel=None, settings_per_task=1, exclude_nodes=(),
+           learning_rates_by_batch=None, model='2d', replicates=1, momentum=0., beta1=.9, beta2=.95):
+    if type(replicates) is not int or replicates < 1:
+        raise ValueError('replicates must be a positive integer')
     if type(settings_per_task) is not int or settings_per_task < 1:
         raise ValueError("settings_per_task must be a positive integer")
     if not math.isfinite(sigma) or sigma < 0:
@@ -71,6 +74,21 @@ def submit(*, execute=False, partition='mit_normal', batches=BATCHES, optimizer=
         raise ValueError('Supply distinct positive batch sizes dividing 8192')
     if optimizer not in ('sgd', 'adam', 'rmsprop'):
         raise ValueError('Unknown optimizer')
+    if not math.isfinite(momentum) or not 0 <= momentum < 1:
+        raise ValueError('momentum must be finite and in [0, 1)')
+    if optimizer != 'sgd' and momentum != 0:
+        raise ValueError('momentum is only supported for SGD')
+    for name,value in (('beta1',beta1),('beta2',beta2)):
+        if not math.isfinite(value) or not 0 <= value < 1:
+            raise ValueError(f'{name} must be finite and in [0, 1)')
+    if model not in ('2d', 'scalar'):
+        raise ValueError('Unknown quadratic model')
+    if learning_rates_by_batch is not None:
+        if set(learning_rates_by_batch) != set(batches):
+            raise ValueError('Per-batch LR grid must cover exactly the requested batches')
+        for rates in learning_rates_by_batch.values():
+            if not rates or len(set(rates)) != len(rates) or any(not math.isfinite(lr) or lr <= 0 for lr in rates):
+                raise ValueError('Supply distinct finite positive learning rates for each batch')
     stage_root = ROOT/'temp_scripts'
     stage_root.mkdir(exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=f'p31-{optimizer}-cpu-', dir=stage_root))
@@ -81,14 +99,15 @@ def submit(*, execute=False, partition='mit_normal', batches=BATCHES, optimizer=
     seeds = set()
     configs = []
     for batch in batches:
-        for lr in learning_rates:
+        rates = learning_rates_by_batch[batch] if learning_rates_by_batch is not None else learning_rates
+        for lr in (lr for lr in rates for _ in range(replicates)):
             seed = secrets.randbits(63)
             while seed in seeds:
                 seed = secrets.randbits(63)
             seeds.add(seed)
             configs.append(dict(batch_size=batch, learning_rate=lr, optimizer=optimizer,
-                                samples=512, total_examples=8192, model='2d', sigma=sigma,
-                                momentum=0., seed=seed, record_history=False))
+                                samples=512, total_examples=8192, model=model, sigma=sigma,
+                                momentum=momentum, beta1=beta1, beta2=beta2, seed=seed, record_history=False))
     payload = dict(configs=configs, output_dir=str(output),
                    simulator_sha256=hashlib.sha256((ROOT/'experiments/a2/nqm.py').read_bytes()).hexdigest())
     task_groups = [list(range(i, min(i+settings_per_task, len(configs))))
@@ -139,6 +158,9 @@ def main():
     mode.add_argument('--dry-run', action='store_true')
     mode.add_argument('--manifest', type=Path)
     parser.add_argument('--optimizer', choices=('sgd', 'adam', 'rmsprop'), default='sgd')
+    parser.add_argument('--momentum', type=float, default=0.)
+    parser.add_argument('--beta1', type=float, default=.9)
+    parser.add_argument('--beta2', type=float, default=.95)
     parser.add_argument('--learning-rates', type=float, nargs='+', default=list(LEARNING_RATES))
     parser.add_argument('--batches', type=int, nargs='+', default=list(BATCHES))
     parser.add_argument('--partition', default='mit_normal')
@@ -152,7 +174,8 @@ def main():
         for index in groups[args.task_id] if groups is not None else [args.task_id]:
             run_task(args.manifest, index)
     else:
-        submit(execute=args.execute, partition=args.partition, batches=args.batches, optimizer=args.optimizer, learning_rates=args.learning_rates)
+        submit(execute=args.execute, partition=args.partition, batches=args.batches, optimizer=args.optimizer,
+               learning_rates=args.learning_rates, momentum=args.momentum, beta1=args.beta1, beta2=args.beta2)
 
 
 if __name__ == '__main__':
