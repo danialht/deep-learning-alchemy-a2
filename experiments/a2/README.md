@@ -569,8 +569,12 @@ dropped or retried as scheduler failures. Finite trajectories retain NPZ data.
 For SGD, eta>=0.2 is outside the quadratic's strict stability interval. The plot
 marks the new rates as unstable rather than stretching the loss axis to their
 explosive magnitudes. Exact outcomes remain in the raw files and summary CSV.
-Adaptive-optimizer figures include all nine rates. Their source fits still use
-only B<=64; updated fit records use `source_power_law_extended_grid.json`.
+The regenerated P3(b) figure also includes the sigma=1 small-LR extension and
+local refinement from P3(c), for 21 rates per batch. `plot_p31b.py` discovers
+these runs through `data/p3c/grid_jobs.json` and `data/p3c_refined/jobs.json`.
+Its fits still use only B<=64; refined records use
+`source_power_law_refined_grid.json` and `plot_summary_refined.json`, preserving
+the original nine-rate fits in `source_power_law_extended_grid.json`.
 
 ## P3.1(c): noise-scale sweeps (2D only)
 
@@ -590,6 +594,117 @@ Predictions are saved before held-out results are read by the analysis.
 All job manifests and source fits are under `data/p3c/`.
 
 `python -m experiments.a2.plot_p31c` renders one two-row figure per sigma, with
-Adam above RMSProp, and a summary comparing noise-dependent exponents and
-prediction loss gaps. Measured losses use ±1 Monte Carlo standard error;
+Adam above RMSProp, using the combined 21-rate grids, plus an exponent-versus-noise
+figure. Measured losses use ±1 Monte Carlo standard error;
 no uncertainty is invented for the discrete grid-selected optimal LRs.
+
+### Finer LR grid for P3.1(c)
+
+`python -m experiments.a2.p31_refine plan` freezes a refinement plan from the
+original saved minima. For each optimizer, sigma, and batch size, it adds four
+log-spaced rates between the winning LR and each neighboring original LR:
+eight new rates per setting, 640 simulations total. Each simulation still uses
+512 independent trajectories and N=8192. The original 13 rates are retained,
+giving 21 tested rates per batch. Boundary minima require an explicit new plan.
+
+`python -m experiments.a2.p31_refine submit` submits eight CPU arrays, grouping
+eight simulations per task. It skips groups recorded in
+`data/p3c_refined/jobs.json`; inspect the scheduler before retrying an interrupted
+submission. Plans, manifests, seeds, raw losses, and results are kept separately
+from the original sweep under `data/p3c_refined/`.
+
+After completion, `python -m experiments.a2.p31_refine plot` combines original
+and refined measurements and writes `plots/p3/p31c_sigma*.{png,pdf}`
+and `p31c_exponents_vs_sigma.{png,pdf}`. Power-law fits still use only
+batch sizes 1–64; batches 128–512 remain excluded. The selected minima remain
+grid estimates, and plotted loss standard errors do not include LR-selection
+uncertainty. The refinement submission has a dependent plotting job recorded
+in `data/p3c_refined/plot_job.json`. Superseded coarse-grid figures are removed;
+the plotting entry points all use the current results and canonical filenames.
+
+### Scalar curvature comparison
+
+The 1D Adam/RMSProp experiments are isolated in `p31_scalar/`, with raw results
+under `data/p3_scalar/` and figures under `plots/p3/scalar/`. See
+`p31_scalar/README.md` for commands and the experimental protocol. They reuse
+the validated simulator with `model='scalar'`; no 2D results are overwritten.
+
+## P3.1(d): SGD momentum sweeps
+
+`p31d_sgd.py` runs the four combinations B in {16,256}, mu in {0,0.9}
+on the 2D quadratic with H=diag(1,10), noise covariance I/B, N=8192, and
+512 independent trajectories per LR. The simulator's PyTorch SGD uses zero
+dampening, no Nesterov term, and the recurrence s <- mu*s + g, w <- w - eta*s
+with initial s=0. An independent matrix-power test verifies this update.
+
+```bash
+.venv-cluster/bin/python -m experiments.a2.p31d_sgd coarse
+# After the seven coarse rates per configuration finish:
+.venv-cluster/bin/python -m experiments.a2.p31d_sgd local
+# After local refinements finish:
+.venv-cluster/bin/python -m experiments.a2.plot_p31d_sgd
+```
+
+Coarse LRs are 10^(-4 + k/2), k=0,...,6. Refinement adds four rates on each
+side of the coarse minimum, at eta_best * 10^(j/10) for j=±1,...,±4.
+Candidates outside [1e-4,1e-1] are excluded; a boundary minimum is labeled
+rather than treated as an unconstrained optimum. The frozen local plan, seeds,
+manifests, raw losses, and final summaries live under `data/p3d_sgd/`.
+The figure `plots/p3/p31d_sgd_momentum_lr_sweeps.{png,pdf}` has four side-by-side
+panels, shared log scales, and ±1 Monte Carlo standard error bars. Captions
+report the best tested LR and mean final loss for each configuration.
+
+The current P3(d) figure uses 4096 trajectories per LR: seven extra independent
+512-sample replicas are pooled with each original run. For B=256, mu=0, the
+coarse grid extends to 1 with new rates 10^(-0.5) and 1, then fills missing
+0.1-decade neighbors around the pooled minimum. New rates use eight independent
+512-sample replicas. Run `python -m experiments.a2.p31d_sgd_precision grid`,
+then `local` once the grid finishes, then `activate` once all results finish,
+and regenerate with `python -m experiments.a2.plot_p31d_sgd`.
+Records and the original 512-sample summary are in `data/p3d_sgd/precision_4096/`.
+The extended panel retains the full loss range and has a zoomed inset around
+the minimum, since no-momentum SGD is unstable for eta>=0.2 with this Hessian.
+
+P3.1(d) Adam momentum sweeps are separate from the SGD results. Run
+`python -m experiments.a2.p31d_adam coarse`, then `python -m experiments.a2.p31d_adam local`
+after the coarse arrays finish, and `python -m experiments.a2.plot_p31d_adam`
+after refinement completes. Both batch sizes (16, 256) are swept at each
+beta1 (0, .9, .95, .97, .99), with beta2=.95, 8192 training examples and 4096
+independent trajectories per LR (eight fresh 512-trajectory replicas).
+The initial LR grid is 10^-4 through 10^-1 in half-decade steps; refinement
+adds up to four points on each side of the coarse minimum at 0.1-decade
+spacing within that range. Raw results and pooled summaries are retained in
+`data/p3d_adam`; the five-panel PNG/PDF is `plots/p3/p31d_adam_momentum_lr_sweeps`.
+Error bars show one Monte Carlo standard error, excluding LR-selection uncertainty.
+To continue automatically while jobs are queued, run
+`python -m experiments.a2.p31d_adam schedule` after coarse submission. An
+`afterok` Slurm dependency launches refinement only after every coarse array
+succeeds; another dependency renders the figure after all refinement arrays
+succeed. Follow-up IDs and logs are recorded in `data/p3d_adam`.
+
+For the boundary-limited Adam curves (B=256, beta1=0 and .9),
+`python -m experiments.a2.p31d_adam_extend coarse` adds LR=10^-0.5 and 1;
+`local` refines the updated minimum in 0.1-decade steps, and `activate`
+validates and includes the completed extension in the standard Adam figure.
+Every new LR retains 4096 trajectories. The original y-axis limits are saved
+in `data/p3d_adam/extension_plot_limits.json`: the plot preserves those limits
+and omits means above the upper limit, retaining raw measurements and the
+omitted rows in the plot summary.
+
+`python -m experiments.a2.plot_p31d_adam_tuned` creates the separate two-panel
+`plots/p3/p31d_adam_tuned_vs_beta1` PNG/PDF: tuned LR and its mean final loss
+versus beta1, comparing B=16 and 256. It reads the completed sweeps including
+active extensions, records selected settings in `data/p3d_adam/tuned_vs_beta1_summary.json`,
+and shows one-SE loss bars. Beta1 settings are explicitly categorical and
+equally spaced for legibility; neither connecting lines nor error bars imply
+an estimate of LR-selection uncertainty.
+
+`python -m experiments.a2.plot_p31d_adam_learning_curves` plots saved mean
+loss histories for the minimum-final-loss (beta1, LR) setting versus the
+minimum-final-loss beta1=0 baseline, with B=16 and B=256 side by side.
+Outputs: `plots/p3/p31d_adam_learning_curves.{png,pdf}` and
+`data/p3d_adam/learning_curves_summary.json`. The x-axis counts processed
+examples (optimizer updates times batch size). Bands show one SE across eight
+independent 512-trajectory means; they exclude hyperparameter-selection
+uncertainty. No simulation is rerun or smoothed. If the overall winner has
+beta1=0, the two selections coincide and the caption explicitly says so.
