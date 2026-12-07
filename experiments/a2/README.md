@@ -708,3 +708,63 @@ examples (optimizer updates times batch size). Bands show one SE across eight
 independent 512-trajectory means; they exclude hyperparameter-selection
 uncertainty. No simulation is rerun or smoothed. If the overall winner has
 beta1=0, the two selections coincide and the caption explicitly says so.
+
+### P3.2(a): language-model LR/batch sweep
+
+`experiments.a2.p32_batch_lr` submits the nine missing settings at WD=.1,
+614.4M tokens, AdamW betas=(.9,.95), linear decay with 1% warmup, and seeds 42.
+The grids are B=8: {.000375,.00075,.0015,.003}, B=16: {.00075,.0015,.006},
+and B=32: {.0015,.006}; existing compatible dla-1 runs supply other points.
+Microbatch size equals B. Export the shared-storage paths before invoking it:
+
+```bash
+export DL_ALCHEMY_DATA_DIR=/orcd/pool/014/danialht/dla-assignments/data
+export DL_ALCHEMY_MODEL_DIR=/orcd/pool/014/danialht/dla-assignments/ckpts
+set -a
+source .env.wandb
+set +a
+.venv-cluster/bin/python -m experiments.a2.p32_batch_lr --execute
+```
+
+Use `--dry-run` to stage without submitting. The launcher checks dataset paths
+and refuses repeat submission when `data/batch_lm/p32a_submitted_jobs.json`
+already exists. Default allocation: mit_preemptable, one H100/H200/B200/L40S,
+8 CPUs, 64 GiB RAM, 12 hours, up to nine concurrent tasks. W&B logging is online.
+
+### P3.2(b): source WD sweeps
+
+With the same shared-storage exports and `.env.wandb` setup as P3.2(a), run
+`python -m experiments.a2.p32_batch_wd --execute` (or `--dry-run`). This submits
+11 source configurations at peak LR=.0015: B=8,16,32 each with WD=.025,.4,1.6;
+B=64 with WD=.8,1.6. Other training settings match P3.2(a). Each task requests
+one GPU and is eligible for `sched_mit_sloan_gpu_r8,mit_preemptable`, selecting
+A100/H100/H200/B200/L40S. Online W&B tag: `a2-p32b-source-wd`.
+The submission record is `data/batch_lm/p32b_source_submitted_jobs.json`.
+This entry point contains no target B=128/256 runs: fit and freeze source
+predictions before submitting those tests.
+
+Render P3.2(b) with `python -m experiments.a2.plot_p32b`. It combines the 11
+completed source WD runs, the three WD=.1 runs from P3.2(a), and the three
+supplied B=64 source measurements. Outputs in `plots/p3/` are
+`p32b_wd_tuning.{png,pdf}` and `p32b_policy_comparison.{png,pdf}`. Fits and
+provenance are saved under `data/batch_lm/`; `p32b_frozen_predictions.json`
+records source-only predictions before any target tests and refuses silently
+changing those predictions on a later render. All-point log-WD quadratic
+minima are provisional: their fit residuals are reported in the figure.
+The policy comparison uses measured source minima, not quadratic minima.
+
+P3.2 held-out overlays: `plot_p32a_lr` and `plot_p32b` read the 12 completed
+`a2-p32b-tgt` runs cached in `data/batch_lm/shared_inventory.json` through
+`p32_shared_targets.py`. All target measurements appear in the sweep plots;
+diamonds identify the lowest final validation loss among tested target settings.
+Targets never enter quadratic or power-law fits. Source fits remain restricted
+to B=8–64, and `p32b_frozen_predictions.json` preserves the original predictions.
+The two-panel policy comparison shows all tested target settings and their best
+settings beside the predictions. Shared target settings differ from the exact
+predictions; both LR minima are at the lower edge of the tested target grids.
+
+P3.2(b) lower-LR target extension: `python -m experiments.a2.p32_target_low_lr --execute`
+submits B=128 at LR=6e-4,1e-3 and B=256 at LR=1e-3,2e-3,
+with WD=0.1 and 614.4M tokens. Logging is explicitly online to
+`MIT-Deep-Learning-Alchemy/dla-shared-runs`; the default GPU pool spans
+Sloan and mit_preemptable. Submission records prevent duplicate launches.
