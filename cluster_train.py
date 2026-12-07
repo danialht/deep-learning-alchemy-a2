@@ -12,17 +12,18 @@ import sys
 import tempfile
 from dataclasses import asdict, replace
 
-SUPPORTED_GPUS = ('H100', 'H200', 'B200', 'L40S')
+DEFAULT_GPUS = ('H100', 'H200', 'B200', 'L40S')
+SUPPORTED_GPUS = (*DEFAULT_GPUS, 'A100')
 DEFAULT_PARTITION = 'mit_normal_gpu'
 
 
 def gpu_types(gpu):
     if gpu is None or (isinstance(gpu, str) and gpu.strip().lower() == 'any'):
-        return SUPPORTED_GPUS
+        return DEFAULT_GPUS
     values = gpu.split(',') if isinstance(gpu, str) else list(gpu)
     values = tuple(dict.fromkeys(str(v).strip().upper() for v in values))
     if not values or any(v not in SUPPORTED_GPUS for v in values):
-        raise ValueError('gpu must be any, H100, H200, B200, L40S, or a sequence of these')
+        raise ValueError('gpu must be any, H100, H200, B200, L40S, A100, or a sequence of these')
     return values
 
 
@@ -94,7 +95,7 @@ def check_runtime(allowed):
                                'gpu="H100" or gpu="H200" with the course PyTorch 2.6 environment.')
 
 
-def launch_training_jobs(configs, *, gpu=SUPPORTED_GPUS, max_parallel_runs=None,
+def launch_training_jobs(configs, *, gpu=DEFAULT_GPUS, max_parallel_runs=None,
                          partition=DEFAULT_PARTITION, account=None, qos=None,
                          gpus=1, cpus=8, mem=64, time_limit='06:00:00',
                          dependency=None, dry_run=False):

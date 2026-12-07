@@ -42,7 +42,7 @@ class ClusterTests(unittest.TestCase):
         return SimpleNamespace(stdout='12345;eofe7\n', stderr='')
 
     def test_gpu_filter_excludes_wrong_mixed_and_cpu_nodes(self):
-        self.assertEqual(launcher.node_selection(INVENTORY, launcher.SUPPORTED_GPUS, 1),
+        self.assertEqual(launcher.node_selection(INVENTORY, launcher.DEFAULT_GPUS, 1),
                          (['node1', 'node2', 'node3-c1', 'node4', 'node6'], ['node5']))
         eligible, excluded = launcher.node_selection(INVENTORY, ('H200',), 1)
         self.assertEqual(eligible, ['node2'])
@@ -50,11 +50,16 @@ class ClusterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             launcher.node_selection(INVENTORY, ('H100',), 8)
         with self.assertRaises(ValueError):
-            launcher.gpu_types('A100')
+            launcher.gpu_types('V100')
+
+    def test_a100_explicit_selection(self):
+        self.assertEqual(launcher.gpu_types('a100'), ('A100',))
+        self.assertNotIn('A100', launcher.gpu_types('any'))
+        self.assertEqual(launcher.node_selection('sloan1|gpu:a100:4', ('A100',), 1), (['sloan1'], []))
 
     def test_pool_selection_and_default_array(self):
         for value in ('any', None, ('H100', 'H200', 'B200', 'L40S'), 'h100,h200,b200,l40s'):
-            self.assertEqual(launcher.gpu_types(value), launcher.SUPPORTED_GPUS)
+            self.assertEqual(launcher.gpu_types(value), launcher.DEFAULT_GPUS)
         with patch('cluster_train.subprocess.run', side_effect=self.scheduler):
             jobs = launcher.launch_training_jobs([self.config], dry_run=True)
         command = jobs[0]['submission_command']
@@ -62,7 +67,7 @@ class ClusterTests(unittest.TestCase):
         self.assertIn('--exclude=node5', command)
         self.assertFalse(any(arg.startswith('--gres=') for arg in command))
         payload = json.loads(Path(jobs[0]['manifest_path']).read_text())
-        self.assertEqual(payload['gpu'], list(launcher.SUPPORTED_GPUS))
+        self.assertEqual(payload['gpu'], list(launcher.DEFAULT_GPUS))
 
     def test_subset_pool_uses_one_throttled_array(self):
         configs = [self.config, replace(self.config, learning_rate=.001)]
